@@ -18,11 +18,11 @@ dependencies = ['fastcore>=1.12.27', 'httpx', 'requests']
 Repository = "https://github.com/AnswerDotAI/cachy"
 Documentation = "https://AnswerDotAI.github.io/cachy"
 
-[project.entry-points.nbdev]
-cachy = "cachy._modidx:d"
 
+[project.entry-points.fastship]
+cachy = "cachy._modidx:d"
 [project.optional-dependencies]
-dev = ['openai', 'httpx2', 'python-fastllm', 'anthropic', 'google-genai', 'nbdev']
+dev = ['openai', 'httpx2', 'python-fastllm', 'anthropic', 'google-genai', 'fastship']
 
 [tool.setuptools.dynamic]
 version = {attr = "cachy.__version__"}
@@ -30,12 +30,18 @@ version = {attr = "cachy.__version__"}
 [tool.setuptools.packages.find]
 include = ["cachy"]
 
-[tool.nbdev]
-to_meta = ["export"]
-allowed_metadata_keys = ['solveit']
-allowed_cell_metadata_keys = ['solveit_ai']
-custom_sidebar = false
-lib_path = "cachy"
-
 [tool.chkstyle]
 skip_paths = ["_modidx.py"]
+
+[tool.fastship]
+to-meta = ["export"]
+allowed-metadata-keys = ['solveit']
+allowed-cell-metadata-keys = ['solveit_ai']
+lib-path = "cachy"
+math = "dollars"
+title = "pycachy"
+site-url = "https://AnswerDotAI.github.io/cachy"
+description = "Cache your API calls with a single line of code. No mocks, no fixtures. Just faster, cleaner code."
+open-graph = true
+twitter-card = true
+toc = true
