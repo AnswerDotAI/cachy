@@ -4,7 +4,6 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pycachy"
-dynamic = ["version"]
 description = "Cache your API calls with a single line of code. No mocks, no fixtures. Just faster, cleaner code."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -13,6 +12,7 @@ authors = [{name = "Tommy", email = "tc@answer.ai"}]
 keywords = ['nbdev', 'jupyter', 'notebook', 'python']
 classifiers = ["Natural Language :: English", "Intended Audience :: Developers", "Development Status :: 3 - Alpha", "Programming Language :: Python :: 3", "Programming Language :: Python :: 3 :: Only"]
 dependencies = ['fastcore>=1.12.27', 'httpx', 'requests']
+version = "0.0.25"
 
 [project.urls]
 Repository = "https://github.com/AnswerDotAI/cachy"
@@ -23,9 +23,6 @@ Documentation = "https://AnswerDotAI.github.io/cachy"
 cachy = "cachy._modidx:d"
 [project.optional-dependencies]
 dev = ['openai', 'httpx2', 'python-fastllm', 'anthropic', 'google-genai', 'fastship']
-
-[tool.setuptools.dynamic]
-version = {attr = "cachy.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["cachy"]
