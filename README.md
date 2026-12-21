@@ -33,6 +33,8 @@ enable_cachy()
 
 By default [`cachy`](https://AnswerDotAI.github.io/cachy/core.html#cachy) will cache requests made to OpenAI, Anthropic, Gemini and DeepSeek.
 
+Each key starts with the HTTP method, for example `POST:afc2be0c`. Older recordings without a method will miss and send a live request. If you know the original method, prefix the old key with that method and a colon. The response alone doesn't tell you which method to use.
+
 > [!NOTE]
 > Custom APIs
 >

@@ -25,11 +25,9 @@ doms = ("chatgpt.com", "api.openai.com", "api.anthropic.com", "generativelanguag
 def _should_cache(url, doms): return any(dom in str(url) for dom in doms)
 
 # %% #c1e64d77
-def _cache(key, cfp):
+def _read_cache(key, cfp):
     if not Path(cfp).exists(): return None
-    with open(cfp) as f:
-        line = first(f, lambda l: json.loads(l)["key"] == key)
-        return json.loads(line) if line else None
+    with open(cfp) as f: return first(map(json.loads, f), lambda rec: rec['key']==key)
 
 # %% #93c30488
 resp_norm_pats = []
@@ -101,18 +99,19 @@ def _norm_content(r):
         except Exception: pass
     return c
 
-def _url(r):
-    "The URL of request `r` as cachy reports and hashes it: normalized, without any `key` query parameter"
-    return _normalize(str(r.url.copy_remove_param('key')))
+def _url(url):
+    "The URL cachy reports and hashes, without the API key."
+    if isinstance(url, str): url = httpx.URL(url)
+    return _normalize(str(url.copy_remove_param('key')))
 
 def _key_parts(r, is_stream=False):
-    "The normalized URL, stream flag, `accept` header and normalized body that `_key` hashes for request `r`"
-    return _url(r), is_stream, r.headers.get('accept',''), _normalize(_norm_content(r).decode('utf-8', errors='surrogateescape'))
+    "The HTTP method, normalized URL, stream flag, Accept header and normalized request body"
+    return r.method, _url(r.url), is_stream, r.headers.get('accept',''), _normalize(_norm_content(r).decode('utf-8', errors='surrogateescape'))
 
-def _key(r, is_stream=False):
-    "Create a deterministic id from the request `r`."
-    url,s,accept,body = _key_parts(r, is_stream)
-    return hashlib.sha256(f"{url}{s}{accept}{body}".encode('utf-8', errors='surrogateescape')).hexdigest()[:8]
+def _digest(parts):
+    method,*values = parts
+    data = ''.join(map(str, values)).encode('utf-8', errors='surrogateescape')
+    return f'{method}:{hashlib.sha256(data).hexdigest()[:8]}'
 
 # %% #4cf3ccd9
 def _is_text(res):
@@ -120,7 +119,7 @@ def _is_text(res):
     ct = res.headers.get("content-type", "")
     return any(t in ct for t in ("text/", "json", "xml", "javascript", "html"))
 
-def _res_hdrs(res, hdrs=None):
+def _res_hdrs(res, hdrs):
     if hdrs: return {k:v for k,v in res.headers.items() if k.lower() in hdrs}
     return {k:v for k,v in res.headers.items() if k.lower() != 'content-encoding'}
 
@@ -128,25 +127,19 @@ def _recordable(status):
     "Whether a response with `status` gets recorded: 2xx, or 4xx other than the transient 408 and 429"
     return 200 <= status < 300 or (400 <= status < 500 and status not in (408, 429))
 
-def _save_resp(key, raw, res, cfp, hdrs):
-    headers = _res_hdrs(res, hdrs)
-    if not _recordable(res.status_code): return headers
-    binary = not _is_text(res)
-    content = base64.b64encode(raw).decode() if binary else raw.decode()
-    _write_cache(key, content, cfp, headers, res.status_code, binary=binary)
-    return headers
-
-def _response(request, content, headers, status_code=200, is_stream=False):
-    "Build a same-stack response with an unread stream when requested."
+def _response(request, raw, headers, status, stream):
+    "Build a response in the caller's HTTP library. HTTPX streams start unread."
+    if isinstance(request, requests.PreparedRequest):
+        res = requests.Response()
+        res.status_code,res._content = status,raw
+        res._content_consumed = True
+        res.headers = requests.structures.CaseInsensitiveDict(headers or {})
+        res.encoding = requests.utils.get_encoding_from_headers(res.headers)
+        res.url,res.request = request.url,request
+        return res
     hx = httpx2 if httpx2 and isinstance(request, httpx2.Request) else httpx
-    if isinstance(content, str): content = content.encode()
-    body = dict(stream=hx.ByteStream(content)) if is_stream else dict(content=content)
-    return hx.Response(status_code=status_code, headers=headers, request=request, **body)
-
-def _resp_from_cache(c, request, is_stream=False):
-    content = c['response']
-    if c.get('binary'): content = base64.b64decode(content)
-    return _response(request, content, c.get('headers'), c.get('status_code', 200), is_stream)
+    body = dict(stream=hx.ByteStream(raw)) if stream else dict(content=raw)
+    return hx.Response(status, headers=headers, request=request, **body)
 
 # %% #4c6a4afd
 _off = ContextVar('cachy_off', default=False)
@@ -158,96 +151,85 @@ def _log(**rec):
         fcntl.flock(f, fcntl.LOCK_EX)
         f.write(json.dumps(rec)+'\n')
 
-def _miss(key, request, is_stream, debug):
-    "Print the key inputs of a miss when `debug`, and log them to `CACHY_LOG`"
-    if not (debug or os.environ.get('CACHY_LOG')): return
-    url,s,accept,body = _key_parts(request, is_stream)
-    if debug: print(f"🔴 MISS {key} {url} stream={s} accept={accept}\n{body.encode('utf-8', errors='backslashreplace').decode()}")
-    _log(key=key, url=url, stream=s, accept=accept, body=body)
+class _Cache:
+    def __init__(self, cfp, doms, hdrs=None, debug=False):
+        store_attr()
+        self.verbose = debug and debug!='miss'
 
-def _check(request, doms, cfp, is_stream, debug, mk_resp=None):
-    if _off.get():
-        if debug and debug!='miss': print(f"⚪ BYPASS {request.url}")
-        return None,None
-    if not _should_cache(request.url, doms):
-        if debug and debug!='miss': print(f"🔴 DOM MISS {request.url}\n{doms}")
-        _log(key=None, url=_url(request))
-        return None,None
-    key = _key(request, is_stream=bool(is_stream))
-    if c := _cache(key, cfp):
-        if debug and debug!='miss': print(f"🟢 HIT {key}\n{request.content}")
-        return key,(mk_resp or partial(_resp_from_cache, is_stream=is_stream))(c, request)
-    _miss(key, request, bool(is_stream), debug)
-    return key,None
+    def accepts(self, request):
+        if _off.get():
+            if self.verbose: print(f"⚪ BYPASS {request.url}")
+        elif _should_cache(request.url, self.doms): return True
+        else:
+            if self.verbose: print(f"🔴 DOM MISS {request.url}\n{self.doms}")
+            _log(key=None, url=_url(request.url))
+        return False
 
-def _finalize(key, raw, res, cfp, hdrs, request, is_stream):
-    headers = _save_resp(key, raw, res, cfp, hdrs)
-    return _response(request, raw, headers, res.status_code, is_stream)
+    def lookup(self, request, stream):
+        r = request
+        if isinstance(r, requests.PreparedRequest):
+            r = httpx.Request(r.method, r.url, headers=dict(r.headers), content=r.body or b'')
+        parts = _key_parts(r, bool(stream))
+        key = _digest(parts)
+        if c := _read_cache(key, self.cfp):
+            if self.verbose: print(f"🟢 HIT {key}\n{r.content}")
+            raw = base64.b64decode(c['response']) if c.get('binary') else c['response'].encode()
+            return key,_response(request, raw, c.get('headers'), c.get('status_code', 200), stream)
+        _,url,s,accept,body = parts
+        if self.debug: print(f"🔴 MISS {key} {url} stream={s} accept={accept}\n{body.encode('utf-8', errors='backslashreplace').decode()}")
+        _log(key=key, url=url, stream=s, accept=accept, body=body)
+        return key,None
 
-def _send(cfp, doms, self, request, debug=False, hdrs=None, **kwargs):
-    is_stream = kwargs.get("stream")
-    key,cached = _check(request, doms, cfp, is_stream, debug)
-    if cached is not None: return cached
-    if key is None: return self._orig_send(request, **kwargs)
-    res = self._orig_send(request, **kwargs)
-    raw = res.read() if not is_stream else b''.join(list(res.iter_bytes()))
-    return _finalize(key, raw, res, cfp, hdrs, request, is_stream)
-
-async def _asend(cfp, doms, self, request, debug=False, hdrs=None, **kwargs):
-    is_stream = kwargs.get("stream")
-    if not _off.get() and _should_cache(request.url, doms): await request.aread()
-    key,cached = _check(request, doms, cfp, is_stream, debug)
-    if cached is not None: return cached
-    if key is None: return await self._orig_send(request, **kwargs)
-    res = await self._orig_send(request, **kwargs)
-    raw = await res.aread() if not is_stream else b''.join([c async for c in res.aiter_bytes()])
-    return _finalize(key, raw, res, cfp, hdrs, request, is_stream)
+    def save(self, key, res, request, stream):
+        headers = _res_hdrs(res, self.hdrs)
+        raw = res.content
+        if _recordable(res.status_code):
+            binary = not _is_text(res)
+            content = base64.b64encode(raw).decode() if binary else raw.decode()
+            _write_cache(key, content, self.cfp, headers, res.status_code, binary=binary)
+        if not isinstance(res, requests.Response): return _response(request, raw, headers, res.status_code, stream)
+        res.headers = requests.structures.CaseInsensitiveDict(headers)
+        return res
 
 # %% #a1340ce5
-def _req_resp_from_cache(c, request):
-    "Build a `requests.Response` from cache entry `c`."
-    res = requests.Response()
-    res.status_code = c.get('status_code', 200)
-    res._content = base64.b64decode(c['response']) if c.get('binary') else c['response'].encode()
-    res.headers = requests.structures.CaseInsensitiveDict(c.get('headers') or {})
-    res.encoding = requests.utils.get_encoding_from_headers(res.headers)
-    res.url,res.request = request.url,request
-    return res
+_sync = [httpx.Client, requests.adapters.HTTPAdapter] + ([httpx2.Client] if httpx2 else [])
 
-def _req_send(cfp, doms, self, request, debug=False, hdrs=None, **kwargs):
-    body = request.body or b''
-    hreq = httpx.Request(request.method, request.url, headers=dict(request.headers), content=body.encode() if isinstance(body,str) else body)
-    key,cached = _check(hreq, doms, cfp, kwargs.get('stream'), debug, mk_resp=_req_resp_from_cache)
-    if cached is not None: return cached
-    if key is None: return self._orig_send(request, **kwargs)
-    res = self._orig_send(request, **kwargs)
-    res.headers = requests.structures.CaseInsensitiveDict(_save_resp(key, res.content, res, cfp, hdrs))
-    return res
-
-def _apply_requests_patch(cfp, doms, hdrs=None, debug=False):
-    @patch
-    def send(self:requests.adapters.HTTPAdapter, request, **kwargs):
-        return _req_send(cfp, doms, self, request, debug=debug, hdrs=hdrs, **kwargs)
+def _apply_sync_patch(cache):
+    @patch_to(_sync)
+    def send(self, request, **kwargs):
+        if not cache.accepts(request): return self._orig_send(request, **kwargs)
+        stream = kwargs.get("stream")
+        key,cached = cache.lookup(request, stream)
+        if cached is not None: return cached
+        res = self._orig_send(request, **kwargs)
+        if not isinstance(res, requests.Response): res.read()
+        return cache.save(key, res, request, stream)
 
 # %% #99a750c1
-def _apply_sync_patch(cfp, doms, hdrs=None, debug=False):
-    @patch
-    def send(self:httpx._client.Client, request, **kwargs): return _send(cfp, doms, self, request, debug=debug, hdrs=hdrs, **kwargs)
-    if httpx2:
-        @patch
-        def send(self:httpx2._client.Client, request, **kwargs): return _send(cfp, doms, self, request, debug=debug, hdrs=hdrs, **kwargs)
-
-# %% #76a06201
-def _apply_async_patch(cfp, doms, hdrs=None, debug=False):
-    @patch
-    async def send(self:AsyncClient, request, **kwargs): return await _asend(cfp, doms, self, request, debug=debug, hdrs=hdrs, **kwargs)
-    if httpx2:
-        @patch
-        async def send(self:httpx2.AsyncClient, request, **kwargs): return await _asend(cfp, doms, self, request, debug=debug, hdrs=hdrs, **kwargs)
-
-# %% #d5c98e90
 _cfg = None
 
+def _enable(cache):
+    global _cfg
+    _apply_sync_patch(cache)
+    _apply_async_patch(cache)
+    _cfg = cache
+
+# %% #76a06201
+_async = [AsyncClient] + ([httpx2.AsyncClient] if httpx2 else [])
+
+def _apply_async_patch(cache):
+    @patch_to(_async)
+    async def send(self, request, **kwargs):
+        if not cache.accepts(request): return await self._orig_send(request, **kwargs)
+        stream = kwargs.get("stream")
+        await request.aread()
+        key,cached = cache.lookup(request, stream)
+        if cached is not None: return cached
+        res = await self._orig_send(request, **kwargs)
+        await res.aread()
+        return cache.save(key, res, request, stream)
+
+# %% #d5c98e90
 def enable_cachy(
     cache_dir=None, # Folder for `cachy.jsonl`; default: the nearest folder at or above the cwd with a `pyproject.toml`, else the cwd
     doms=doms, # Domains whose requests are cached
@@ -255,28 +237,16 @@ def enable_cachy(
     debug=False # Print what happens to each request; `'miss'` prints only misses
 ):
     "Patch httpx, httpx2 and requests to serve requests to `doms` from `cachy.jsonl` and record new responses"
-    global _cfg
-    disable_cachy()
-    if hdrs is None: hdrs=[]
     cfp = Path(cache_dir or find_file_parents("pyproject.toml") or ".") / "cachy.jsonl"
     cfp.touch(exist_ok=True)
-    _apply_sync_patch    (cfp, doms, hdrs, debug)
-    _apply_async_patch   (cfp, doms, hdrs, debug)
-    _apply_requests_patch(cfp, doms, hdrs, debug)
-    _cfg = dict(cache_dir=cache_dir, doms=doms, hdrs=hdrs, debug=debug)
+    _enable(_Cache(cfp, doms, hdrs, debug))
 
 # %% #3be9fe57
 def disable_cachy():
     global _cfg
     _cfg = None
-    if hasattr(AsyncClient, '_orig_send'):
-        AsyncClient.send  = AsyncClient._orig_send
-        httpx.Client.send = httpx.Client._orig_send
-    if httpx2 and hasattr(httpx2.AsyncClient, '_orig_send'):
-        httpx2.AsyncClient.send = httpx2.AsyncClient._orig_send
-        httpx2.Client.send      = httpx2.Client._orig_send
-    if hasattr(requests.adapters.HTTPAdapter, '_orig_send'):
-        requests.adapters.HTTPAdapter.send = requests.adapters.HTTPAdapter._orig_send
+    for cls in _sync + _async:
+        if hasattr(cls, '_orig_send'): cls.send = cls._orig_send
 
 # %% #a4e4dd07
 @contextmanager
@@ -294,4 +264,4 @@ def cachy(**kwargs):
     old = _cfg
     enable_cachy(**kwargs)
     try: yield
-    finally: enable_cachy(**old) if old else disable_cachy()
+    finally: _enable(old) if old else disable_cachy()
