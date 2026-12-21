@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.25
+
+### Bug Fixes
+
+- Distinguish HTTP methods during replay ([#37](https://github.com/AnswerDotAI/cachy/pull/37)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.24
 
 ### New Features
