@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.26
+
+### Bug Fixes
+
+- Use the active cache for saved HTTP send methods ([#38](https://github.com/AnswerDotAI/cachy/pull/38)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.25
 
 ### Bug Fixes
