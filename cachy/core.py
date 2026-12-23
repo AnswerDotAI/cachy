@@ -25,9 +25,11 @@ doms = ("chatgpt.com", "api.openai.com", "api.anthropic.com", "generativelanguag
 def _should_cache(url, doms): return any(dom in str(url) for dom in doms)
 
 # %% #c1e64d77
-def _read_cache(key, cfp):
-    if not Path(cfp).exists(): return None
-    with open(cfp) as f: return first(map(json.loads, f), lambda rec: rec['key']==key)
+def _records(cfp):
+    if not cfp.exists(): return
+    with cfp.open() as f: yield from (json.loads(line) for line in f if not line.isspace())
+
+def _read_cache(key, cfp): return first(_records(cfp), lambda rec: rec['key']==key)
 
 # %% #93c30488
 resp_norm_pats = []
@@ -58,11 +60,10 @@ def _norm_resp(txt):
 # %% #d8100f2f
 def _write_cache(key, content, cfp, hdrs, status_code=200, binary=False):
     if not binary: content = _norm_resp(content)
-    cfp = Path(cfp)
     lk = os.open(cfp.parent, os.O_RDONLY)
     try:
         fcntl.flock(lk, fcntl.LOCK_EX)
-        recs = {(d:=json.loads(l))['key']: d for l in cfp.read_text().splitlines() if l.strip()} if cfp.exists() else {}
+        recs = {d['key']:d for d in _records(cfp)}
         recs[key] = dict(key=key, response=content, headers=hdrs, status_code=status_code, binary=binary)
         with atomic_save(cfp, mode='w') as f:
             for d in sorted(recs.values(), key=lambda d: (d['response'], d['key'])): f.write(json.dumps(d)+"\n")
@@ -70,10 +71,10 @@ def _write_cache(key, content, cfp, hdrs, status_code=200, binary=False):
 
 # %% #3c7fca19
 def _content(r):
-    "Extract content from request."
-    if not hasattr(r, '_content'): r.read()
+    "Read the request body with a stable multipart boundary."
+    body = r.read()
     boundary = httpx._multipart.get_multipart_boundary_from_content_type(r.headers.get("Content-Type", "").encode())
-    return r.content.replace(boundary, b"cachy-boundary") if boundary else r.content
+    return body.replace(boundary, b"cachy-boundary") if boundary else body
 
 # %% #8b2ff9ca
 norm_pats = [
@@ -95,9 +96,9 @@ def _norm_content(r):
     "Normalize JSON bodies by sorting keys so semantically-equal payloads hash the same."
     c = _content(r)
     if 'json' in r.headers.get('content-type', '').lower():
-        try: return json.dumps(json.loads(c), sort_keys=True).encode()
+        try: return json.dumps(json.loads(c), sort_keys=True)
         except Exception: pass
-    return c
+    return c.decode('utf-8', errors='surrogateescape')
 
 def _url(url):
     "The URL cachy reports and hashes, without the API key."
@@ -106,7 +107,7 @@ def _url(url):
 
 def _key_parts(r, is_stream=False):
     "The HTTP method, normalized URL, stream flag, Accept header and normalized request body"
-    return r.method, _url(r.url), is_stream, r.headers.get('accept',''), _normalize(_norm_content(r).decode('utf-8', errors='surrogateescape'))
+    return r.method, _url(r.url), is_stream, r.headers.get('accept',''), _normalize(_norm_content(r))
 
 def _digest(parts):
     method,*values = parts
