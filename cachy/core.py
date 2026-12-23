@@ -194,40 +194,39 @@ class _Cache:
 # %% #a1340ce5
 _sync = [httpx.Client, requests.adapters.HTTPAdapter] + ([httpx2.Client] if httpx2 else [])
 
-def _apply_sync_patch(cache):
-    @patch_to(_sync)
-    def send(self, request, **kwargs):
-        if not cache.accepts(request): return self._orig_send(request, **kwargs)
-        stream = kwargs.get("stream")
-        key,cached = cache.lookup(request, stream)
-        if cached is not None: return cached
-        res = self._orig_send(request, **kwargs)
-        if not isinstance(res, requests.Response): res.read()
-        return cache.save(key, res, request, stream)
-
-# %% #99a750c1
-_cfg = None
-
-def _enable(cache):
-    global _cfg
-    _apply_sync_patch(cache)
-    _apply_async_patch(cache)
-    _cfg = cache
+def _send(self, request, **kwargs):
+    if (cache := _cfg) is None or not cache.accepts(request): return self._orig_send(request, **kwargs)
+    stream = kwargs.get("stream")
+    key,cached = cache.lookup(request, stream)
+    if cached is not None: return cached
+    res = self._orig_send(request, **kwargs)
+    if not isinstance(res, requests.Response): res.read()
+    return cache.save(key, res, request, stream)
 
 # %% #76a06201
 _async = [AsyncClient] + ([httpx2.AsyncClient] if httpx2 else [])
 
-def _apply_async_patch(cache):
-    @patch_to(_async)
-    async def send(self, request, **kwargs):
-        if not cache.accepts(request): return await self._orig_send(request, **kwargs)
-        stream = kwargs.get("stream")
-        await request.aread()
-        key,cached = cache.lookup(request, stream)
-        if cached is not None: return cached
-        res = await self._orig_send(request, **kwargs)
-        await res.aread()
-        return cache.save(key, res, request, stream)
+async def _asend(self, request, **kwargs):
+    if (cache := _cfg) is None or not cache.accepts(request): return await self._orig_send(request, **kwargs)
+    stream = kwargs.get("stream")
+    await request.aread()
+    key,cached = cache.lookup(request, stream)
+    if cached is not None: return cached
+    res = await self._orig_send(request, **kwargs)
+    await res.aread()
+    return cache.save(key, res, request, stream)
+
+# %% #99a750c1
+_cfg = None
+
+def _set_cache(cache):
+    global _cfg
+    if _cfg is None and cache is not None:
+        patch_to(_sync, nm='send')(_send)
+        patch_to(_async, nm='send')(_asend)
+    elif _cfg is not None and cache is None:
+        for cls in _sync + _async: cls.send = cls._orig_send
+    _cfg = cache
 
 # %% #d5c98e90
 def enable_cachy(
@@ -239,14 +238,10 @@ def enable_cachy(
     "Patch httpx, httpx2 and requests to serve requests to `doms` from `cachy.jsonl` and record new responses"
     cfp = Path(cache_dir or find_file_parents("pyproject.toml") or ".") / "cachy.jsonl"
     cfp.touch(exist_ok=True)
-    _enable(_Cache(cfp, doms, hdrs, debug))
+    _set_cache(_Cache(cfp, doms, hdrs, debug))
 
 # %% #3be9fe57
-def disable_cachy():
-    global _cfg
-    _cfg = None
-    for cls in _sync + _async:
-        if hasattr(cls, '_orig_send'): cls.send = cls._orig_send
+def disable_cachy(): _set_cache(None)
 
 # %% #a4e4dd07
 @contextmanager
@@ -264,4 +259,4 @@ def cachy(**kwargs):
     old = _cfg
     enable_cachy(**kwargs)
     try: yield
-    finally: _enable(old) if old else disable_cachy()
+    finally: _set_cache(old)
