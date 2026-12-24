@@ -41,21 +41,19 @@ def _prune(o):
     ks = resp_keep.get(o['object']) if isinstance(o.get('object'), str) else None
     return {k:_prune(v) for k,v in o.items() if not ks or k in ks}
 
+def _prune_json(txt):
+    "Keep the original bytes unless a keep-list removed fields."
+    try: obj = json.loads(txt)
+    except json.JSONDecodeError: return txt
+    pruned = _prune(obj)
+    return json.dumps(pruned) if pruned!=obj else txt
+
 def _norm_resp(txt):
-    "Apply `resp_norm_pats`, then prune echo-carrying JSON resources to their `resp_keep` fields"
+    "Apply `resp_norm_pats`, then prune JSON bodies and SSE data lines to their `resp_keep` fields."
     for pat,repl in resp_norm_pats: txt = re.sub(pat, repl, txt)
     if not resp_keep: return txt
-    def j(s):
-        "Pruned re-serialization of JSON `s`, or `s` untouched (byte-exact) when nothing prunes"
-        try: o = json.loads(s)
-        except json.JSONDecodeError: return None
-        p = _prune(o)
-        return json.dumps(p) if p!=o else s
-    if (r := j(txt)) is not None: return r
-    def f(l):
-        if not l.startswith('data: '): return l
-        return 'data: '+r if (r := j(l[6:])) is not None else l
-    return '\n'.join(f(l) for l in txt.split('\n'))
+    if txt.lstrip().startswith(('{','[')): return _prune_json(txt)
+    return re.sub(r'(?m)^(data: ?)([^\r\n]*)', lambda m: m[1]+_prune_json(m[2]), txt)
 
 # %% #d8100f2f
 def _write_cache(key, content, cfp, hdrs, status_code=200, binary=False):
