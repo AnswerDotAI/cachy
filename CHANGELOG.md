@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.27
+
+### Bug Fixes
+
+- Prune streamed JSON when data: has no trailing space ([#39](https://github.com/AnswerDotAI/cachy/pull/39)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.26
 
 ### Bug Fixes
