@@ -132,7 +132,7 @@ def _response(request, raw, headers, status, stream):
         res = requests.Response()
         res.status_code,res._content = status,raw
         res._content_consumed = True
-        res.headers = requests.structures.CaseInsensitiveDict(headers or {})
+        res.headers.update(headers or {})
         res.encoding = requests.utils.get_encoding_from_headers(res.headers)
         res.url,res.request = request.url,request
         return res
@@ -167,7 +167,7 @@ class _Cache:
     def lookup(self, request, stream):
         r = request
         if isinstance(r, requests.PreparedRequest):
-            r = httpx.Request(r.method, r.url, headers=dict(r.headers), content=r.body or b'')
+            r = httpx.Request(r.method, r.url, headers=r.headers, content=r.body or b'')
         parts = _key_parts(r, bool(stream))
         key = _digest(parts)
         if c := _read_cache(key, self.cfp):
