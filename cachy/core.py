@@ -123,8 +123,8 @@ def _res_hdrs(res, hdrs):
     return {k:v for k,v in res.headers.items() if k.lower() != 'content-encoding'}
 
 def _recordable(status):
-    "Whether a response with `status` gets recorded: 2xx, or 4xx other than the transient 408 and 429"
-    return 200 <= status < 300 or (400 <= status < 500 and status not in (408, 429))
+    "Whether a response with `status` gets recorded: 2xx and non-transient 4xx"
+    return 200 <= status < 300 or (400 <= status < 500 and status not in (408, 409, 425, 429))
 
 def _response(request, raw, headers, status, stream):
     "Build a response in the caller's HTTP library. HTTPX streams start unread."
