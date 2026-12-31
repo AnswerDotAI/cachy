@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.28
+
+### Bug Fixes
+
+- Skip transient 409 and 425 responses when recording API calls ([#40](https://github.com/AnswerDotAI/cachy/pull/40)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.27
 
 ### Bug Fixes
