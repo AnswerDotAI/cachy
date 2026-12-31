@@ -24,16 +24,16 @@ d = { 'settings': { 'branch': 'main',
                             'cachy.core._response': ('core.html#_response', 'cachy/core.py'),
                             'cachy.core._log': ('core.html#_log', 'cachy/core.py'),
                             'cachy.core._Cache': ('core.html#_cache', 'cachy/core.py'),
-                            'cachy.core._Cache.__init__': ('core.html#_cache.__init__', 'cachy/core.py'),
-                            'cachy.core._Cache.accepts': ('core.html#_cache.accepts', 'cachy/core.py'),
-                            'cachy.core._Cache.lookup': ('core.html#_cache.lookup', 'cachy/core.py'),
-                            'cachy.core._Cache.save': ('core.html#_cache.save', 'cachy/core.py'),
                             'cachy.core._send': ('core.html#_send', 'cachy/core.py'),
                             'cachy.core._asend': ('core.html#_asend', 'cachy/core.py'),
                             'cachy.core._set_cache': ('core.html#_set_cache', 'cachy/core.py'),
                             'cachy.core.enable_cachy': ('core.html#enable_cachy', 'cachy/core.py'),
                             'cachy.core.disable_cachy': ('core.html#disable_cachy', 'cachy/core.py'),
                             'cachy.core.no_cachy': ('core.html#no_cachy', 'cachy/core.py'),
-                            'cachy.core.cachy': ('core.html#cachy', 'cachy/core.py')}}}
+                            'cachy.core.cachy': ('core.html#cachy', 'cachy/core.py'),
+                            'cachy.core._Cache.__init__': ('core.html#_cache.__init__', 'cachy/core.py'),
+                            'cachy.core._Cache.accepts': ('core.html#_cache.accepts', 'cachy/core.py'),
+                            'cachy.core._Cache.lookup': ('core.html#_cache.lookup', 'cachy/core.py'),
+                            'cachy.core._Cache.save': ('core.html#_cache.save', 'cachy/core.py')}}}
 
 docs = {'Docs': ['cachy.core']}
